@@ -12,6 +12,12 @@ function powershell(command) {
     return result.stdout.trim();
 }
 
+// Windows has cmdlets to pause a job but none to pause a printer.
+function printerMethod(method) {
+    const code = powershell(`(Get-CimInstance Win32_Printer -Filter "Name='ASPOS Till 1'" | Invoke-CimMethod -MethodName ${method}).ReturnValue`);
+    if (code !== '0') throw new Error(`${method} returned ${code}`);
+}
+
 async function waitForFile(file, bytes) {
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
@@ -60,7 +66,7 @@ realTest('real Windows queue proof (skipped unless ASPOS_REAL_QUEUE=1)', async (
         expect(powershell(jobCounts)).toBe('0,0');
         for (const file of ports) expect(fs.readFileSync(file)).toEqual(bytes);
 
-        powershell("Suspend-Printer -Name 'ASPOS Till 1'");
+        printerMethod('Pause');
         try {
             expect((await listQueues()).find(queue => queue.name === names[0]).status).toBe('offline');
             definite = false;
@@ -69,7 +75,7 @@ realTest('real Windows queue proof (skipped unless ASPOS_REAL_QUEUE=1)', async (
             expect(Number(powershell("@(Get-PrintJob -PrinterName 'ASPOS Till 1').Count"))).toBe(0);
             expect(fs.readFileSync(ports[0])).toEqual(bytes);
         } finally {
-            powershell("Resume-Printer -Name 'ASPOS Till 1'");
+            printerMethod('Resume');
         }
     } finally {
         expect(powershell('Get-ExecutionPolicy -List | ConvertTo-Json -Compress')).toBe(policy);
