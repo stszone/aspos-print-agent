@@ -22,6 +22,15 @@ beforeEach(() => spawn.mockReset());
 afterEach(() => { Object.defineProperty(process, 'platform', original); jest.useRealTimers(); });
 const windows = () => Object.defineProperty(process, 'platform', { value: 'win32' });
 
+test.each([undefined, null, '', 42])('invalid queue %s is missing before handover', async queue => {
+    windows();
+    spawn.mockImplementation(() => childResult());
+    const onHandover = jest.fn();
+    await expect(sendToQueue(queue, Buffer.from('x'), { onHandover })).rejects.toThrow('queue_missing');
+    expect(onHandover).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
+});
+
 test('no CUPS returns an empty list', async () => {
     spawn.mockImplementation(() => childResult('', 0, Object.assign(new Error('missing'), { code: 'ENOENT' })));
     await expect(listQueues()).resolves.toEqual([]);

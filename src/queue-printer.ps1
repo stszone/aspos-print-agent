@@ -7,7 +7,10 @@ function Get-QueueItems {
     @(Get-Printer | ForEach-Object {
         $printer = $_
         $info = $cim | Where-Object { $_.Name -eq $printer.Name } | Select-Object -First 1
-        $status = if ($info.WorkOffline -or $printer.PrinterStatus -match 'Offline|Paused|Error|PaperOut|NotAvailable') { 'offline' } elseif ($printer.PrinterStatus -match 'Normal|Idle|Printing') { 'ready' } else { 'unknown' }
+        # PrinterState is a Win32_Printer bitmask; paused (1) can coexist with
+        # other states even when PrinterStatus is reported as Normal.
+        $statusText = "$($printer.PrinterStatus)" -replace '\s', ''
+        $status = if ($info.WorkOffline -or (([uint32]$info.PrinterState -band 1) -ne 0) -or $statusText -match 'Offline|Paused|Error|PaperOut|NotAvailable') { 'offline' } elseif ($statusText -match 'Normal|Idle|Printing') { 'ready' } else { 'unknown' }
         @{ name = $printer.Name; status = $status; is_default = ($info.Default -eq $true) }
     })
 }

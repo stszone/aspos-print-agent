@@ -14,6 +14,7 @@ test('heartbeat sends last list while a listing fails without waiting for it', a
         listQueues.mockRejectedValueOnce(new Error('unavailable'));
         await jest.advanceTimersByTimeAsync(60_000);
         refreshQueues();
+        await jest.advanceTimersByTimeAsync(0);
         await reportHeartbeat();
         const body = JSON.parse(global.fetch.mock.calls[0][1].body);
         expect(body.queues).toEqual([{ name: 'طابعة', status: 'ready', is_default: true }]);

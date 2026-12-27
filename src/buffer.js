@@ -15,6 +15,8 @@ import { getSqlJs } from './sqljs.js';
 
 const MAX_ATTEMPTS = 30;
 const TTL_MS = 24 * 60 * 60 * 1000; // 24 h
+const UNCERTAIN_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const UNCERTAIN_MAX_ROWS = 5000;
 
 export class JobBuffer {
     constructor(db, dbPath) {
@@ -44,6 +46,21 @@ export class JobBuffer {
                 abandoned       INTEGER NOT NULL DEFAULT 0
             );
         `);
+        const columns = this._all('PRAGMA table_info(uncertain_jobs)');
+        if (!columns.some(column => column.name === 'marked_at')) {
+            this.db.run('ALTER TABLE uncertain_jobs ADD COLUMN marked_at INTEGER NOT NULL DEFAULT 0');
+            // Existing records have no timestamp; start their retention window now.
+            this.db.run('UPDATE uncertain_jobs SET marked_at = ?', [Date.now()]);
+        }
+        this._pruneUncertain();
+    }
+
+    _pruneUncertain() {
+        // Never evict a marker while its job remains buffered, even if it is old.
+        this.db.run('DELETE FROM uncertain_jobs WHERE marked_at < ? AND job_id NOT IN (SELECT job_id FROM jobs)', [Date.now() - UNCERTAIN_TTL_MS]);
+        this.db.run(`DELETE FROM uncertain_jobs WHERE job_id NOT IN (SELECT job_id FROM jobs)
+            AND job_id NOT IN (SELECT job_id FROM uncertain_jobs WHERE job_id NOT IN (SELECT job_id FROM jobs)
+                ORDER BY marked_at DESC, rowid DESC LIMIT ?)`, [UNCERTAIN_MAX_ROWS]);
     }
 
     _persist() {
@@ -83,7 +100,8 @@ export class JobBuffer {
     }
 
     markUncertain(jobId) {
-        this.db.run('INSERT OR IGNORE INTO uncertain_jobs (job_id) VALUES (?)', [jobId]);
+        this.db.run('INSERT OR IGNORE INTO uncertain_jobs (job_id, marked_at) VALUES (?, ?)', [jobId, Date.now()]);
+        this._pruneUncertain();
         this._persist();
     }
 
@@ -103,7 +121,10 @@ export class JobBuffer {
 
     /** Remove a successfully printed job. */
     remove(jobId) {
+        // Begin terminal retention when the buffered job leaves, not at handover.
+        this.db.run('UPDATE uncertain_jobs SET marked_at = ? WHERE job_id = ? AND EXISTS (SELECT 1 FROM jobs WHERE job_id = ?)', [Date.now(), jobId, jobId]);
         this.db.run('DELETE FROM jobs WHERE job_id = ?', [jobId]);
+        this._pruneUncertain();
         this._persist();
         logger.debug('buffer: removed job', { job_id: jobId });
     }

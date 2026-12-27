@@ -67,6 +67,7 @@ export async function listQueues() {
 }
 
 export async function sendToQueue(queue, bytes, { onHandover = () => {}, onDefinite = () => {} } = {}) {
+    if (typeof queue !== 'string' || !queue) throw new Error('queue_missing');
     if (process.platform !== 'win32') {
         let queues;
         try { queues = await getQueues(); } catch (_) { throw new Error('queue_refused'); }
