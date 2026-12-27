@@ -15,6 +15,19 @@
 import config from './config.js';
 import logger from './logger.js';
 import { version as agentVersion } from './version.js';
+import { listQueues } from './queue-printer.js';
+
+let queues = [];
+let lastQueueRefresh = 0;
+let refreshing = false;
+export function refreshQueues() {
+    if (refreshing || Date.now() - lastQueueRefresh < 60_000) return;
+    lastQueueRefresh = Date.now();
+    refreshing = true;
+    Promise.resolve().then(() => listQueues()).then(list => { queues = list; })
+        .catch(err => logger.warn('queue: listing failed', { err: err.message }))
+        .finally(() => { refreshing = false; });
+}
 
 const BACKEND_TIMEOUT_MS = 10_000;
 
@@ -134,7 +147,7 @@ export async function reportHeartbeat() {
                 'Content-Type':    'application/json',
                 'X-Agent-Version': agentVersion,
             },
-            body: JSON.stringify({ version: agentVersion }),
+            body: JSON.stringify({ version: agentVersion, queues, capabilities: ['agent_queue'] }),
         });
 
         if (await isRevokedResponse(res)) {

@@ -6,6 +6,15 @@
  */
 
 import { sendToPrinter } from './printer.js';
+import { sendToQueue } from './queue-printer.js';
+
+const queueTails = new Map();
+async function withQueue(queue, fn) {
+    const previous = queueTails.get(queue) ?? Promise.resolve();
+    const task = previous.catch(() => {}).then(fn);
+    queueTails.set(queue, task);
+    try { return await task; } finally { if (queueTails.get(queue) === task) queueTails.delete(queue); }
+}
 import { reportResult }  from './backend.js';
 import logger from './logger.js';
 
@@ -16,18 +25,18 @@ import logger from './logger.js';
  *        reporting cannot cause a duplicate print after restart.
  * @returns {Promise<boolean>}
  */
-export async function processJob(job, { onPrinted } = {}) {
+export async function processJob(job, { onPrinted, onHandover } = {}) {
     const { job_id, printer_id, driver, connection, payload_b64 } = job;
 
     logger.info('worker: processing job', { job_id, printer_id, driver });
 
-    if (driver !== 'network_escpos') {
+    if (driver !== 'network_escpos' && driver !== 'agent_queue') {
         logger.warn('worker: unsupported driver — skipping', { job_id, driver });
         await reportResult(job_id, 'fail', `Unsupported driver: ${driver}`);
         return false;
     }
 
-    if (!connection?.host || !connection?.port) {
+    if (driver === 'network_escpos' && (!connection?.host || !connection?.port)) {
         logger.error('worker: missing connection config', { job_id, connection });
         await reportResult(job_id, 'fail', 'Missing printer connection config');
         return false;
@@ -51,13 +60,18 @@ export async function processJob(job, { onPrinted } = {}) {
     }
 
     try {
-        await sendToPrinter(connection.host, connection.port, bytes);
+        if (driver === 'agent_queue') {
+            const queue = job.connection_config?.queue;
+            await withQueue(queue, () => sendToQueue(queue, bytes, { onHandover }));
+        } else {
+            await sendToPrinter(connection.host, connection.port, bytes);
+        }
         try { onPrinted?.(job); } catch (err) { logger.warn('worker: onPrinted hook failed', { err: err.message }); }
-        logger.info('worker: print sent successfully', { job_id, host: connection.host, port: connection.port });
+        logger.info('worker: print sent successfully', { job_id, host: connection?.host, port: connection?.port });
         await reportResult(job_id, 'ok');
         return true;
     } catch (err) {
-        logger.error('worker: print failed', { job_id, host: connection.host, port: connection.port, err: err.message });
+        logger.error('worker: print failed', { job_id, host: connection?.host, port: connection?.port, err: err.message });
         await reportResult(job_id, 'fail', err.message);
         return false;
     }

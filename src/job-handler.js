@@ -41,11 +41,17 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
      */
     async function print(job) {
         let marked = false;
-        const ok = await processJob(job, { onPrinted: (j) => { markPrinted(j); marked = true; } });
+        const ok = await processJob(job, {
+            onPrinted: (j) => { markPrinted(j); marked = true; },
+            onHandover: () => buffer.markUncertain(job.job_id),
+        });
         if (ok) {
             if (!marked) markPrinted(job);
             buffer.remove(job.job_id);
+            if (job.driver === 'agent_queue') buffer.clearUncertain(job.job_id);
             recordHistory(job);
+        } else if (job.driver === 'agent_queue' && buffer.isUncertain(job.job_id)) {
+            buffer.remove(job.job_id);
         } else {
             buffer.recordFailure(job.job_id);
         }
@@ -74,6 +80,11 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
                     await reportResult(job.job_id, 'ok');
                     return;
                 }
+                if (!force && job.driver === 'agent_queue' && buffer.isUncertain(job.job_id)) {
+                    buffer.remove(job.job_id);
+                    await reportResult(job.job_id, 'fail', 'queue_refused');
+                    return;
+                }
                 buffer.enqueue(job);
                 await print(job);
             } finally {
@@ -91,6 +102,11 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
                     // Printed earlier but the row survived (crash between print and delete).
                     buffer.remove(job.job_id);
                     await reportResult(job.job_id, 'ok');
+                    continue;
+                }
+                if (job.driver === 'agent_queue' && buffer.isUncertain(job.job_id)) {
+                    buffer.remove(job.job_id);
+                    await reportResult(job.job_id, 'fail', 'queue_refused');
                     continue;
                 }
                 logger.info('retry: attempting buffered job', { job_id: job.job_id });

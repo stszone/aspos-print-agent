@@ -123,3 +123,18 @@ describe('isBusy (used by the self-updater)', () => {
         expect(jobs.isBusy()).toBe(false);
     });
 });
+
+test('uncertain queue handover survives restart and is never automatically retried', async () => {
+    const queued = { ...job('uncertain'), driver: 'agent_queue', connection_config: { queue: 'receipt' } };
+    const processJob = jest.fn(async (_job, hooks) => { hooks.onHandover(); return false; });
+    const reportResult = jest.fn();
+    let jobs = createJobHandler({ buffer, history, processJob, reportResult });
+    await jobs.handle(queued);
+    buffer.close();
+    buffer = await JobBuffer.create(path.join(dir, 'buf.db'));
+    jobs = createJobHandler({ buffer, history, processJob, reportResult });
+    await jobs.retryBuffered();
+    await jobs.handle(queued);
+    expect(processJob).toHaveBeenCalledTimes(1);
+    expect(reportResult).toHaveBeenCalledWith('uncertain', 'fail', 'queue_refused');
+});

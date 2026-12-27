@@ -34,6 +34,7 @@ export class JobBuffer {
 
     _migrate() {
         this.db.run(`
+            CREATE TABLE IF NOT EXISTS uncertain_jobs (job_id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS jobs (
                 job_id          TEXT PRIMARY KEY,
                 payload_json    TEXT NOT NULL,
@@ -79,6 +80,20 @@ export class JobBuffer {
         );
         this._persist();
         logger.debug('buffer: enqueued job', { job_id: job.job_id });
+    }
+
+    markUncertain(jobId) {
+        this.db.run('INSERT OR IGNORE INTO uncertain_jobs (job_id) VALUES (?)', [jobId]);
+        this._persist();
+    }
+
+    isUncertain(jobId) {
+        return !!this._get('SELECT 1 FROM uncertain_jobs WHERE job_id = ?', [jobId]);
+    }
+
+    clearUncertain(jobId) {
+        this.db.run('DELETE FROM uncertain_jobs WHERE job_id = ?', [jobId]);
+        this._persist();
     }
 
     /** Number of jobs still waiting to be printed (excludes abandoned ones). */

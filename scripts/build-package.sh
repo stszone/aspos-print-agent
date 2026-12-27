@@ -33,7 +33,7 @@ if [ -n "$(find "$STAGE/node_modules" -name '*.node' -print -quit)" ]; then
   echo "ERROR: native addon found in production dependencies — package would not be platform-neutral" >&2
   exit 1
 fi
-[ -f "$STAGE/src/app.js" ] && [ -d "$STAGE/node_modules/sql.js" ] \
+[ -f "$STAGE/src/app.js" ] && [ -f "$STAGE/src/queue-printer.ps1" ] && [ -d "$STAGE/node_modules/sql.js" ] \
   || { echo "ERROR: package staging incomplete" >&2; exit 1; }
 
 FILE="aspos-agent-${VERSION}.tar.gz"

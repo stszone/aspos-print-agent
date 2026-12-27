@@ -244,3 +244,7 @@ To report a security vulnerability, see [SECURITY.md](SECURITY.md).
 MIT — see [LICENSE](LICENSE).
 
 Copyright (c) 2026 Smart Telecom Solutions (STS).
+
+### USB print queues
+
+Install the printer for all users on the computer running the agent, so the service account can see it. The name shown in ASPOS is the Windows printer name. On Linux, Raspberry Pi and macOS, the agent uses the local CUPS queue. Queue acceptance means the job was sent to the printer queue; it does not confirm that paper printed. USB support still requires validation with a real USB printer.
