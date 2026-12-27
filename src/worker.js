@@ -25,7 +25,7 @@ import logger from './logger.js';
  *        reporting cannot cause a duplicate print after restart.
  * @returns {Promise<boolean>}
  */
-export async function processJob(job, { onPrinted, onHandover } = {}) {
+export async function processJob(job, { onPrinted, onHandover, onDefinite } = {}) {
     const { job_id, printer_id, driver, connection, payload_b64 } = job;
 
     logger.info('worker: processing job', { job_id, printer_id, driver });
@@ -62,7 +62,7 @@ export async function processJob(job, { onPrinted, onHandover } = {}) {
     try {
         if (driver === 'agent_queue') {
             const queue = job.connection_config?.queue;
-            await withQueue(queue, () => sendToQueue(queue, bytes, { onHandover }));
+            await withQueue(queue, () => sendToQueue(queue, bytes, { onHandover, onDefinite }));
         } else {
             await sendToPrinter(connection.host, connection.port, bytes);
         }

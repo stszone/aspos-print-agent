@@ -44,6 +44,7 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
         const ok = await processJob(job, {
             onPrinted: (j) => { markPrinted(j); marked = true; },
             onHandover: () => buffer.markUncertain(job.job_id),
+            onDefinite: () => buffer.clearUncertain(job.job_id),
         });
         if (ok) {
             if (!marked) markPrinted(job);

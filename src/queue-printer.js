@@ -1,14 +1,12 @@
 import { spawn } from 'node:child_process';
-import { promises as fs } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StringDecoder } from 'node:string_decoder';
 
 const script = fileURLToPath(new URL('./queue-printer.ps1', import.meta.url));
-const TIMEOUT = 15_000;
+const LIST_TIMEOUT = 20_000;
+const PRINT_TIMEOUT = 45_000;
 
-function run(command, args, input) {
+function run(command, args, input, timeout = LIST_TIMEOUT) {
     return new Promise((resolve, reject) => {
         let child;
         try { child = spawn(command, args, { shell: false, windowsHide: true, env: { ...process.env, LC_ALL: 'C' } }); }
@@ -17,15 +15,22 @@ function run(command, args, input) {
         let stderr = '';
         const outDecoder = new StringDecoder('utf8');
         const errDecoder = new StringDecoder('utf8');
-        let timedOut = false;
-        const timer = setTimeout(() => { timedOut = true; child.kill(); reject(new Error('timeout')); }, TIMEOUT);
+        const timer = setTimeout(() => {
+            if (process.platform === 'win32' && child.pid) {
+                try {
+                    const killer = spawn('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+                    killer.on('error', () => child.kill());
+                } catch (_) { child.kill(); }
+            } else child.kill();
+            reject(Object.assign(new Error('timeout'), { timedOut: true }));
+        }, timeout);
         child.stdout.on('data', data => { stdout += outDecoder.write(data); });
         child.stderr.on('data', data => { stderr += errDecoder.write(data); });
         child.on('error', err => { clearTimeout(timer); reject(err); });
         child.on('close', code => {
             clearTimeout(timer);
             stdout += outDecoder.end(); stderr += errDecoder.end();
-            if (timedOut || code !== 0) reject(new Error(timedOut ? 'timeout' : stderr || `exit ${code}`));
+            if (code !== 0) reject(Object.assign(new Error(stderr || `exit ${code}`), { exitCode: code }));
             else resolve(stdout);
         });
         child.stdin.on('error', () => {});
@@ -33,7 +38,7 @@ function run(command, args, input) {
     });
 }
 
-const psArgs = (...args) => ['-NoProfile', '-NonInteractive', '-File', script, ...args];
+const psArgs = (...args) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args];
 
 async function getQueues() {
     let queues;
@@ -61,25 +66,25 @@ export async function listQueues() {
     return (await getQueues()).slice(0, 50);
 }
 
-export async function sendToQueue(queue, bytes, { onHandover = () => {} } = {}) {
-    let queues;
-    try { queues = await getQueues(); } catch (_) { throw new Error('queue_refused'); }
-    const found = queues.find(q => q.name === queue);
-    if (!found) throw new Error('queue_missing');
-    if (found.status === 'offline') throw new Error('queue_offline');
-    let dir;
+export async function sendToQueue(queue, bytes, { onHandover = () => {}, onDefinite = () => {} } = {}) {
+    if (process.platform !== 'win32') {
+        let queues;
+        try { queues = await getQueues(); } catch (_) { throw new Error('queue_refused'); }
+        const found = queues.find(q => q.name === queue);
+        if (!found) throw new Error('queue_missing');
+        if (found.status === 'offline') throw new Error('queue_offline');
+    }
+    onHandover();
     try {
         if (process.platform === 'win32') {
-            dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aspos-print-'));
-            await run('powershell.exe', psArgs('-Mode', 'secure', '-Directory', dir));
-            const file = path.join(dir, 'job.bin');
-            await fs.writeFile(file, bytes, { mode: 0o600 });
-            onHandover();
-            await run('powershell.exe', psArgs('-Mode', 'print', '-Queue', queue, '-File', file));
+            await run('powershell.exe', psArgs('-Mode', 'print', '-Queue', queue), bytes.toString('base64'), PRINT_TIMEOUT);
         } else {
-            onHandover();
-            await run('lp', ['-d', queue, '-o', 'raw'], bytes);
+            await run('lp', ['-d', queue, '-o', 'raw'], bytes, PRINT_TIMEOUT);
         }
-    } catch (_) { throw new Error('queue_refused'); }
-    finally { if (dir) await fs.rm(dir, { recursive: true, force: true }); }
+    } catch (err) {
+        const reasons = { 3: 'queue_missing', 4: 'queue_offline', 6: 'queue_refused' };
+        const reason = process.platform === 'win32' ? reasons[err.exitCode] : undefined;
+        if (reason || err.code === 'ENOENT') onDefinite();
+        throw new Error(reason || 'queue_refused');
+    }
 }

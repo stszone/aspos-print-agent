@@ -1,46 +1,52 @@
-param([Parameter(Mandatory=$true)][string]$Mode, [string]$Queue, [string]$File, [string]$Directory)
+param([Parameter(Mandatory=$true)][string]$Mode, [string]$Queue)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-if ($Mode -eq 'secure') {
-    $acl = [System.Security.AccessControl.DirectorySecurity]::new()
-    $acl.SetAccessRuleProtection($true, $false)
-    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-    $acl.AddAccessRule($rule)
-    Set-Acl -LiteralPath $Directory -AclObject $acl
-    exit 0
+
+function Get-QueueItems {
+    $cim = @(Get-CimInstance Win32_Printer)
+    @(Get-Printer | ForEach-Object {
+        $printer = $_
+        $info = $cim | Where-Object { $_.Name -eq $printer.Name } | Select-Object -First 1
+        $status = if ($info.WorkOffline -or $printer.PrinterStatus -match 'Offline|Paused|Error|PaperOut|NotAvailable') { 'offline' } elseif ($printer.PrinterStatus -match 'Normal|Idle|Printing') { 'ready' } else { 'unknown' }
+        @{ name = $printer.Name; status = $status; is_default = ($info.Default -eq $true) }
+    })
 }
 if ($Mode -eq 'list') {
-    $default = (Get-CimInstance Win32_Printer -Filter 'Default = TRUE' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Name)
-    $items = @(Get-Printer | ForEach-Object {
-        $status = if ($_.PrinterStatus -match 'Offline|Paused|Error|PaperOut|NotAvailable') { 'offline' } elseif ($_.PrinterStatus -match 'Normal|Idle|Printing') { 'ready' } else { 'unknown' }
-        @{ name = $_.Name; status = $status; is_default = ($_.Name -eq $default) }
-    })
-    ConvertTo-Json -InputObject $items -Compress
+    ConvertTo-Json -InputObject @(Get-QueueItems) -Compress
     exit 0
 }
-if ($Mode -ne 'print') { exit 1 }
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class RawSpool {
-    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public class DOCINFO { public string pDocName; public string pOutputFile; public string pDataType; }
-    [DllImport("winspool.drv", EntryPoint="OpenPrinterW", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool OpenPrinter(string name, out IntPtr handle, IntPtr defaults);
-    [DllImport("winspool.drv", EntryPoint="StartDocPrinterW", SetLastError=true, CharSet=CharSet.Unicode)] public static extern int StartDocPrinter(IntPtr h, int level, [In] DOCINFO info);
-    [DllImport("winspool.drv", SetLastError=true)] public static extern bool StartPagePrinter(IntPtr h);
-    [DllImport("winspool.drv", SetLastError=true)] public static extern bool WritePrinter(IntPtr h, byte[] bytes, int count, out int written);
-    [DllImport("winspool.drv", SetLastError=true)] public static extern bool EndPagePrinter(IntPtr h);
-    [DllImport("winspool.drv", SetLastError=true)] public static extern bool EndDocPrinter(IntPtr h);
-    [DllImport("winspool.drv", SetLastError=true)] public static extern bool AbortPrinter(IntPtr h);
-    [DllImport("winspool.drv", SetLastError=true)] public static extern bool ClosePrinter(IntPtr h);
-}
+if ($Mode -ne 'print') { exit 6 }
+try {
+    $found = @(Get-QueueItems | Where-Object { $_.name -eq $Queue })
+    if ($found.Count -eq 0) { exit 3 }
+    if ($found[0].status -eq 'offline') { exit 4 }
+    Add-Type -TypeDefinition @'
+    using System;
+    using System.Runtime.InteropServices;
+    public static class RawSpool {
+        [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public class DOCINFO { public string pDocName; public string pOutputFile; public string pDataType; }
+        [DllImport("winspool.drv", EntryPoint="OpenPrinterW", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool OpenPrinter(string name, out IntPtr handle, IntPtr defaults);
+        [DllImport("winspool.drv", EntryPoint="StartDocPrinterW", SetLastError=true, CharSet=CharSet.Unicode)] public static extern int StartDocPrinter(IntPtr h, int level, [In] DOCINFO info);
+        [DllImport("winspool.drv", SetLastError=true)] public static extern bool StartPagePrinter(IntPtr h);
+        [DllImport("winspool.drv", SetLastError=true)] public static extern bool WritePrinter(IntPtr h, byte[] bytes, int count, out int written);
+        [DllImport("winspool.drv", SetLastError=true)] public static extern bool EndPagePrinter(IntPtr h);
+        [DllImport("winspool.drv", SetLastError=true)] public static extern bool EndDocPrinter(IntPtr h);
+        [DllImport("winspool.drv", SetLastError=true)] public static extern bool AbortPrinter(IntPtr h);
+        [DllImport("winspool.drv", SetLastError=true)] public static extern bool ClosePrinter(IntPtr h);
+    }
 '@
+ } catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 6
+}
+$started = $false
 $handle = [IntPtr]::Zero
 try {
-    $bytes = [IO.File]::ReadAllBytes($File)
+    $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
     if (-not [RawSpool]::OpenPrinter($Queue, [ref]$handle, [IntPtr]::Zero)) { throw 'OpenPrinter failed' }
     $doc = [RawSpool+DOCINFO]::new(); $doc.pDocName = 'ASPOS'; $doc.pDataType = 'RAW'
     if ([RawSpool]::StartDocPrinter($handle, 1, $doc) -eq 0) { throw 'StartDocPrinter failed' }
+    $started = $true
     if (-not [RawSpool]::StartPagePrinter($handle)) { throw 'StartPagePrinter failed' }
     $offset = 0
     while ($offset -lt $bytes.Length) {
@@ -55,7 +61,7 @@ try {
 } catch {
     if ($handle -ne [IntPtr]::Zero) { [void][RawSpool]::AbortPrinter($handle) }
     [Console]::Error.WriteLine($_.Exception.Message)
-    exit 1
+    if ($started) { exit 1 } else { exit 6 }
 } finally {
     if ($handle -ne [IntPtr]::Zero) { [void][RawSpool]::ClosePrinter($handle) }
 }
