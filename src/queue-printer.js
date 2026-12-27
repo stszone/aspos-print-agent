@@ -6,10 +6,17 @@ const script = fileURLToPath(new URL('./queue-printer.ps1', import.meta.url));
 const LIST_TIMEOUT = 20_000;
 const PRINT_TIMEOUT = 45_000;
 
+// Started from PowerShell 7, the inherited module path makes Windows PowerShell 5.1 load
+// modules it cannot run (no Get-Printer): without the variable it builds its own path.
+export function childEnv(env = process.env) {
+    const kept = Object.entries(env).filter(([name]) => name.toLowerCase() !== 'psmodulepath');
+    return { ...Object.fromEntries(kept), LC_ALL: 'C' };
+}
+
 function run(command, args, input, timeout = LIST_TIMEOUT) {
     return new Promise((resolve, reject) => {
         let child;
-        try { child = spawn(command, args, { shell: false, windowsHide: true, env: { ...process.env, LC_ALL: 'C' } }); }
+        try { child = spawn(command, args, { shell: false, windowsHide: true, env: childEnv() }); }
         catch (err) { reject(err); return; }
         let stdout = '';
         let stderr = '';

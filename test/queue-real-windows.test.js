@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { listQueues, sendToQueue } from '../src/queue-printer.js';
+import { childEnv, listQueues, sendToQueue } from '../src/queue-printer.js';
 
 const enabled = process.env.ASPOS_REAL_QUEUE === '1';
 const realTest = enabled ? test : test.skip;
 
 function powershell(command) {
     const encoded = Buffer.from(command, 'utf16le').toString('base64');
-    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { encoding: 'utf8' });
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { encoding: 'utf8', env: childEnv() });
     if (result.status !== 0) throw new Error(result.stderr || `PowerShell exit ${result.status}`);
     return result.stdout.trim();
 }
