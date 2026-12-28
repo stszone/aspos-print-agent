@@ -27,7 +27,7 @@ import { PrintHistory }    from './history.js';
 import { AgentConnection } from './connection.js';
 import { startHealthServer } from './health.js';
 import { processJob }      from './worker.js';
-import { reportResult, reportHeartbeat, setRevokedHandler, isBackendReachable } from './backend.js';
+import { reportResult, reportHeartbeat, refreshQueues, noteUsbJob, setRevokedHandler, isBackendReachable } from './backend.js';
 import { createJobHandler } from './job-handler.js';
 import { startAutoUpdate, startHealthConfirmation } from './updater.js';
 import { version } from './version.js';
@@ -35,7 +35,7 @@ import { version } from './version.js';
 const buffer  = await JobBuffer.create();
 const history = await PrintHistory.create();
 
-const jobs = createJobHandler({ buffer, history, processJob, reportResult });
+const jobs = createJobHandler({ buffer, history, processJob, reportResult, noteUsbJob });
 
 const handleJob = (job) => jobs.handle(job);
 
@@ -45,6 +45,8 @@ const connection = new AgentConnection(handleJob);
 startHealthServer(() => ({ connected: connection.isConnected }), history, (job) => jobs.handle(job, { force: true }));
 connection.connect();
 
+refreshQueues();
+const queueInterval = setInterval(refreshQueues, 60_000);
 const retryInterval = setInterval(() => {
     reportHeartbeat();
     jobs.retryBuffered().catch(err => logger.error('retry: unhandled error', { err: err.message }));
@@ -60,7 +62,7 @@ function shutdown(reason, exitCode = 0) {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`shutdown: ${reason}`);
-    try { clearInterval(retryInterval); } catch (_) {}
+    try { clearInterval(retryInterval); clearInterval(queueInterval); } catch (_) {}
     try { stopUpdater?.(); stopConfirm?.(); } catch (_) {}
     try { connection.stop(); }          catch (_) {}
     try { buffer.close(); }             catch (_) {}

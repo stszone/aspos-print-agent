@@ -2,7 +2,8 @@
  * sql.js-backed offline job buffer.
  *
  * Jobs are inserted when received from Reverb. Successful prints delete them.
- * Failed prints increment attempt_count and set next_retry_at.
+ * Network print failures increment attempt_count and set next_retry_at.
+ * Definite USB failures retain only a pending report until delivery.
  * After MAX_ATTEMPTS or 24 h the job is marked abandoned for upstream reporting.
  *
  * Durability: every write is flushed to disk synchronously (db.export →
@@ -15,6 +16,8 @@ import { getSqlJs } from './sqljs.js';
 
 const MAX_ATTEMPTS = 30;
 const TTL_MS = 24 * 60 * 60 * 1000; // 24 h
+const UNCERTAIN_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const UNCERTAIN_MAX_ROWS = 5000;
 
 export class JobBuffer {
     constructor(db, dbPath) {
@@ -34,6 +37,7 @@ export class JobBuffer {
 
     _migrate() {
         this.db.run(`
+            CREATE TABLE IF NOT EXISTS uncertain_jobs (job_id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS jobs (
                 job_id          TEXT PRIMARY KEY,
                 payload_json    TEXT NOT NULL,
@@ -43,6 +47,23 @@ export class JobBuffer {
                 abandoned       INTEGER NOT NULL DEFAULT 0
             );
         `);
+        const jobColumns = this._all('PRAGMA table_info(jobs)');
+        if (!jobColumns.some(column => column.name === 'failure_reason')) this.db.run('ALTER TABLE jobs ADD COLUMN failure_reason TEXT');
+        const columns = this._all('PRAGMA table_info(uncertain_jobs)');
+        if (!columns.some(column => column.name === 'marked_at')) {
+            this.db.run('ALTER TABLE uncertain_jobs ADD COLUMN marked_at INTEGER NOT NULL DEFAULT 0');
+            // Existing records have no timestamp; start their retention window now.
+            this.db.run('UPDATE uncertain_jobs SET marked_at = ?', [Date.now()]);
+        }
+        this._pruneUncertain();
+    }
+
+    _pruneUncertain() {
+        // Never evict a marker while its job remains buffered, even if it is old.
+        this.db.run('DELETE FROM uncertain_jobs WHERE marked_at < ? AND job_id NOT IN (SELECT job_id FROM jobs)', [Date.now() - UNCERTAIN_TTL_MS]);
+        this.db.run(`DELETE FROM uncertain_jobs WHERE job_id NOT IN (SELECT job_id FROM jobs)
+            AND job_id NOT IN (SELECT job_id FROM uncertain_jobs WHERE job_id NOT IN (SELECT job_id FROM jobs)
+                ORDER BY marked_at DESC, rowid DESC LIMIT ?)`, [UNCERTAIN_MAX_ROWS]);
     }
 
     _persist() {
@@ -81,6 +102,31 @@ export class JobBuffer {
         logger.debug('buffer: enqueued job', { job_id: job.job_id });
     }
 
+    markFailure(jobId, reason) {
+        this.db.run('UPDATE jobs SET failure_reason = ? WHERE job_id = ?', [reason, jobId]);
+        this.db.run('DELETE FROM uncertain_jobs WHERE job_id = ?', [jobId]);
+        this._persist();
+    }
+
+    pendingFailure(jobId) {
+        return this._get('SELECT failure_reason FROM jobs WHERE job_id = ?', [jobId])?.failure_reason;
+    }
+
+    markUncertain(jobId) {
+        this.db.run('INSERT OR IGNORE INTO uncertain_jobs (job_id, marked_at) VALUES (?, ?)', [jobId, Date.now()]);
+        this._pruneUncertain();
+        this._persist();
+    }
+
+    isUncertain(jobId) {
+        return !!this._get('SELECT 1 FROM uncertain_jobs WHERE job_id = ?', [jobId]);
+    }
+
+    clearUncertain(jobId) {
+        this.db.run('DELETE FROM uncertain_jobs WHERE job_id = ?', [jobId]);
+        this._persist();
+    }
+
     /** Number of jobs still waiting to be printed (excludes abandoned ones). */
     activeCount() {
         return this._get('SELECT COUNT(*) AS n FROM jobs WHERE abandoned = 0').n;
@@ -88,7 +134,10 @@ export class JobBuffer {
 
     /** Remove a successfully printed job. */
     remove(jobId) {
+        // Begin terminal retention when the buffered job leaves, not at handover.
+        this.db.run('UPDATE uncertain_jobs SET marked_at = ? WHERE job_id = ? AND EXISTS (SELECT 1 FROM jobs WHERE job_id = ?)', [Date.now(), jobId, jobId]);
         this.db.run('DELETE FROM jobs WHERE job_id = ?', [jobId]);
+        this._pruneUncertain();
         this._persist();
         logger.debug('buffer: removed job', { job_id: jobId });
     }

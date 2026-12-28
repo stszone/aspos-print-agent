@@ -23,6 +23,43 @@ describe('JobBuffer', () => {
 
     const job = () => ({ job_id: 'abc-123', payload_b64: 'AABB', driver: 'network_escpos' });
 
+    test('prunes old terminal uncertain markers but keeps buffered ones across restart', async () => {
+        buf.enqueue(job());
+        buf.markUncertain('abc-123');
+        buf.markUncertain('terminal');
+        buf.db.run('UPDATE uncertain_jobs SET marked_at = 1');
+        buf._persist();
+        buf.close();
+        buf = await JobBuffer.create(dbPath);
+        expect(buf.isUncertain('abc-123')).toBe(true);
+        expect(buf.isUncertain('terminal')).toBe(false);
+        buf.remove('abc-123');
+        expect(buf.isUncertain('abc-123')).toBe(true);
+    });
+
+    test('caps terminal uncertain markers and retains buffered markers', () => {
+        buf.enqueue(job());
+        buf.markUncertain('abc-123');
+        const now = Date.now();
+        for (let i = 0; i < 5001; i++) {
+            buf.db.run('INSERT INTO uncertain_jobs (job_id, marked_at) VALUES (?, ?)', [`terminal-${i}`, now + i]);
+        }
+        buf.markUncertain('latest');
+        expect(buf._get('SELECT COUNT(*) AS n FROM uncertain_jobs').n).toBe(5001);
+        expect(buf.isUncertain('abc-123')).toBe(true);
+        expect(buf.isUncertain('terminal-0')).toBe(false);
+    });
+
+    test('migrates existing uncertain records without immediately expiring them', async () => {
+        buf.db.run('DROP TABLE uncertain_jobs');
+        buf.db.run('CREATE TABLE uncertain_jobs (job_id TEXT PRIMARY KEY)');
+        buf.db.run("INSERT INTO uncertain_jobs VALUES ('legacy')");
+        buf._persist();
+        buf.close();
+        buf = await JobBuffer.create(dbPath);
+        expect(buf.isUncertain('legacy')).toBe(true);
+    });
+
     test('enqueue persists job', () => {
         buf.enqueue(job());
         const due = buf.dueJobs();

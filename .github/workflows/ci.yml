@@ -78,3 +78,48 @@ jobs:
           grep -qF 'Not running as Administrator' install/windows/install.ps1 \
             || { echo "ERROR: install/windows/install.ps1 missing elevation error copy"; exit 1; }
           echo "OK: Windows installer asserts elevation with actionable error"
+
+  windows-queue:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      - name: Prepare real local print queues
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Start-Service -Name Spooler
+          if (-not (Get-PrinterDriver -Name 'Generic / Text Only' -ErrorAction SilentlyContinue)) {
+            pnputil.exe /add-driver "$env:windir\INF\ntprint.inf"
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to stage inbox printer driver' }
+            Add-PrinterDriver -Name 'Generic / Text Only'
+          }
+          $port1 = Join-Path $env:RUNNER_TEMP 'aspos-till-1.prn'
+          $port2 = Join-Path $env:RUNNER_TEMP 'aspos-till-2.prn'
+          Add-PrinterPort -Name $port1
+          Add-PrinterPort -Name $port2
+          $port3 = Join-Path $env:RUNNER_TEMP 'aspos-till-3.prn'
+          Add-PrinterPort -Name $port3
+          Add-Printer -Name 'ASPOS Till 1' -DriverName 'Generic / Text Only' -PortName $port1
+          Add-Printer -Name 'طابعة الكاشير' -DriverName 'Generic / Text Only' -PortName $port2
+          Add-Printer -Name '-Till $1' -DriverName 'Generic / Text Only' -PortName $port3
+          "ASPOS_QUEUE_PORT_3=$port3" >> $env:GITHUB_ENV
+          "ASPOS_QUEUE_PORT_1=$port1" >> $env:GITHUB_ENV
+          "ASPOS_QUEUE_PORT_2=$port2" >> $env:GITHUB_ENV
+      - name: Run real queue proof and existing Windows tests
+        shell: pwsh
+        env:
+          ASPOS_REAL_QUEUE: '1'
+        run: |
+          node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --json --outputFile=windows-queue-results.json test/queue-real-windows.test.js test/queue-script-windows.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $results = Get-Content windows-queue-results.json -Raw | ConvertFrom-Json
+          if ($results.numPendingTests -ne 0 -or $results.numPassedTests -lt 4 -or $results.numTotalTestSuites -ne 2) { throw 'Windows queue proof or Windows-only tests were skipped or missing' }

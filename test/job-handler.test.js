@@ -123,3 +123,46 @@ describe('isBusy (used by the self-updater)', () => {
         expect(jobs.isBusy()).toBe(false);
     });
 });
+
+test('uncertain queue handover survives restart and is never automatically retried', async () => {
+    const queued = { ...job('uncertain'), driver: 'agent_queue', connection_config: { queue: 'receipt' } };
+    const processJob = jest.fn(async (_job, hooks) => { hooks.onHandover(); return false; });
+    const reportResult = jest.fn();
+    let jobs = createJobHandler({ buffer, history, processJob, reportResult });
+    await jobs.handle(queued);
+    buffer.close();
+    buffer = await JobBuffer.create(path.join(dir, 'buf.db'));
+    jobs = createJobHandler({ buffer, history, processJob, reportResult });
+    await jobs.retryBuffered();
+    await jobs.handle(queued);
+    expect(processJob).toHaveBeenCalledTimes(1);
+    expect(reportResult).toHaveBeenCalledWith('uncertain', 'fail', 'queue_uncertain');
+});
+
+test.each(['queue_missing', 'queue_offline', 'queue_refused'])('definite %s is reported and never retried locally', async reason => {
+    const queued = { ...job(reason), driver: 'agent_queue', connection_config: { queue: 'receipt' } };
+    const processJob = jest.fn(async (_job, hooks) => { hooks.onHandover(); hooks.onDefinite(); hooks.onFailure(reason); hooks.onFailureReported(); return false; });
+    const jobs = createJobHandler({ buffer, history, processJob, reportResult: jest.fn() });
+    await jobs.handle(queued);
+    expect(buffer.isUncertain(reason)).toBe(false);
+    expect(buffer.activeCount()).toBe(0);
+    await jobs.retryBuffered();
+    expect(processJob).toHaveBeenCalledTimes(1);
+    await jobs.handle(queued);
+    expect(processJob).toHaveBeenCalledTimes(2);
+});
+
+test('a crash after the durable handover mark survives restart and prevents retry', async () => {
+    const queued = { ...job('crash-queue'), driver: 'agent_queue', connection_config: { queue: 'receipt' } };
+    const processJob = jest.fn(async (_job, hooks) => { hooks.onHandover(); throw new Error('crash'); });
+    const reportResult = jest.fn();
+    let jobs = createJobHandler({ buffer, history, processJob, reportResult });
+    await expect(jobs.handle(queued)).rejects.toThrow('crash');
+    buffer.close();
+    buffer = await JobBuffer.create(path.join(dir, 'buf.db'));
+    expect(buffer.isUncertain(queued.job_id)).toBe(true);
+    jobs = createJobHandler({ buffer, history, processJob, reportResult });
+    await jobs.retryBuffered();
+    expect(processJob).toHaveBeenCalledTimes(1);
+    expect(reportResult).toHaveBeenCalledWith(queued.job_id, 'fail', 'queue_uncertain');
+});
