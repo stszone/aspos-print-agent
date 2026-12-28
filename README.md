@@ -11,7 +11,7 @@ The agent connects to the ASPOS backend via a persistent WebSocket (Laravel Reve
 ## Features
 
 - **Zero-driver printing** — sends raw ESC/POS bytes over TCP (port 9100); works with any network-capable receipt printer
-- **Offline queue** — jobs are buffered in a local SQLite database (via sql.js) and retried with exponential back-off if the printer or network is unavailable
+- **Offline queue** — jobs are buffered in a local SQLite database (via sql.js); network printer failures are retried with exponential back-off, while definite USB failures are reported without retrying the print
 - **Real-time delivery** — WebSocket connection to Reverb; sub-second latency from order to print
 - **Auto-reconnect** — exponential back-off (1 s → 60 s) on WebSocket disconnect; survives router reboots
 - **Health endpoint** — `GET localhost:8585/health` for watchdog integration and admin-panel status display
@@ -126,7 +126,7 @@ ASPOS Cloud Backend
 3. `printer.js` opens a TCP socket to the printer, sends the bytes, and closes
 4. On success the job is removed from `buffer.js` and the result reported to the backend
 5. A job re-sent by the backend after it already printed is **not printed again**; the agent only re-reports `ok`
-6. On failure `buffer.js` schedules a retry with exponential back-off (up to 30 attempts / 24 h TTL)
+6. Network printing failures are retried with exponential back-off (up to 30 attempts / 24 h TTL). A definite USB queue failure is reported without retrying the print; if reporting fails, only the failure report is retried. An uncertain USB outcome is never automatically reprinted.
 
 ---
 

@@ -36,7 +36,7 @@ test('no CUPS returns an empty list', async () => {
     await expect(listQueues()).resolves.toEqual([]);
 });
 
-test.each(['a b', 'quotes"x', 'q;touch', '$(whoami)', 'طابعة'])('Windows queue %s is one argument and bytes go only to stdin', async queue => {
+test.each(['a b', 'quotes"x', 'q;touch', '$(whoami)', 'طابعة', '-receipt', 'a`$b'])('Windows queue %s is passed through the environment and bytes go to stdin', async queue => {
     windows();
     let child;
     spawn.mockImplementation(() => { child = childResult(); return child; });
@@ -45,13 +45,14 @@ test.each(['a b', 'quotes"x', 'q;touch', '$(whoami)', 'طابعة'])('Windows qu
     expect(spawn).toHaveBeenCalledTimes(1);
     const [command, args, options] = spawn.mock.calls[0];
     expect(command).toBe('powershell.exe');
-    expect(args).toEqual(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('../src/queue-printer.ps1', import.meta.url)), '-Mode', 'print', '-Queue', queue]);
+    expect(args).toEqual(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('../src/queue-printer.ps1', import.meta.url)), '-Mode', 'print']);
+    expect(options.env.ASPOS_QUEUE_NAME).toBe(queue);
     expect(options.shell).toBe(false);
     expect(child.stdin.read().toString()).toBe(Buffer.from('bytes').toString('base64'));
     expect(handover).toHaveBeenCalledTimes(1);
 });
 
-test.each([[3, 'queue_missing', true], [4, 'queue_offline', true], [6, 'queue_refused', true], [1, 'queue_refused', false]])('Windows exit %i maps to %s, definite=%s', async (code, reason, definite) => {
+test.each([[3, 'queue_missing', true], [4, 'queue_offline', true], [6, 'queue_refused', true], [1, 'queue_uncertain', false]])('Windows exit %i maps to %s, definite=%s', async (code, reason, definite) => {
     windows();
     spawn.mockImplementation(() => childResult('misleading text', code));
     const onDefinite = jest.fn();
@@ -68,13 +69,13 @@ test('missing and offline CUPS queues are refused before submission', async () =
     expect(spawn).toHaveBeenCalledTimes(2);
 });
 
-test.each([['ENOENT', true], ['EACCES', false], [null, false]])('lp failure %s has definite=%s', async (code, definite) => {
+test.each([['ENOENT', true], ['EACCES', true], [null, false]])('lp failure %s has definite=%s', async (code, definite) => {
     let child;
     spawn.mockImplementationOnce(() => childResult('printer receipt is idle.\n'))
         .mockImplementationOnce(() => childResult('', 1))
-        .mockImplementationOnce(() => { child = childResult('', 1, code && Object.assign(new Error('failure'), { code })); return child; });
+        .mockImplementationOnce(() => { child = childResult('', 1, code && Object.assign(new Error('failure'), { code, syscall: 'spawn lp' })); return child; });
     const onDefinite = jest.fn();
-    await expect(sendToQueue('receipt', Buffer.from('abc'), { onDefinite })).rejects.toThrow('queue_refused');
+    await expect(sendToQueue('receipt', Buffer.from('abc'), { onDefinite })).rejects.toThrow(definite ? 'queue_refused' : 'queue_uncertain');
     expect(spawn.mock.calls[2][1]).toEqual(['-d', 'receipt', '-o', 'raw']);
     expect(child.stdin.read().toString()).toBe('abc');
     expect(onDefinite).toHaveBeenCalledTimes(definite ? 1 : 0);
@@ -88,7 +89,7 @@ test('Windows timeout kills the process tree after 45 seconds and stays uncertai
     spawn.mockReturnValueOnce(child).mockReturnValueOnce(killer);
     const onDefinite = jest.fn();
     const result = sendToQueue('q', Buffer.from('x'), { onDefinite });
-    const assertion = expect(result).rejects.toThrow('queue_refused');
+    const assertion = expect(result).rejects.toThrow('queue_uncertain');
     await jest.advanceTimersByTimeAsync(44_999);
     expect(spawn).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(1);

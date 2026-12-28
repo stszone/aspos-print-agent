@@ -20,14 +20,14 @@ beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-outcomes-'));
     buffer = await JobBuffer.create(path.join(dir, 'buffer.db'));
     history = await PrintHistory.create(path.join(dir, 'history.db'));
-    spawn.mockReset(); reportResult.mockReset();
+    spawn.mockReset(); reportResult.mockReset(); reportResult.mockResolvedValue(true);
 });
 afterEach(() => {
     Object.defineProperty(process, 'platform', original);
     buffer.close(); history.close(); fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test.each([[3, 'queue_missing', true], [4, 'queue_offline', true], [6, 'queue_refused', true], [1, 'queue_refused', false]])('exit %i reports %s and retryable=%s', async (code, reason, retryable) => {
+test.each([[3, 'queue_missing', true], [4, 'queue_offline', true], [6, 'queue_refused', true], [1, 'queue_uncertain', false]])('exit %i reports %s and definite=%s', async (code, reason, retryable) => {
     spawn.mockImplementation(() => {
         const child = new EventEmitter();
         child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
@@ -41,5 +41,6 @@ test.each([[3, 'queue_missing', true], [4, 'queue_offline', true], [6, 'queue_re
     expect(buffer.isUncertain('outcome')).toBe(!retryable);
     if (retryable) buffer._resetRetryForTest('outcome');
     await jobs.retryBuffered();
-    expect(spawn).toHaveBeenCalledTimes(retryable ? 2 : 1);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(buffer.activeCount()).toBe(0);
 });

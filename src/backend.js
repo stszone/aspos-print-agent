@@ -20,12 +20,23 @@ import { listQueues } from './queue-printer.js';
 let queues = [];
 let lastQueueRefresh = 0;
 let refreshing = false;
+let listingFailed = false;
+const startedAt = Date.now();
+let lastUsbJobAt = null;
+
+export function queueRefreshInterval(now, start, lastUsbJob) {
+    return now - start < 3_600_000 || (lastUsbJob !== null && now - lastUsbJob < 86_400_000) ? 60_000 : 300_000;
+}
+
+export function noteUsbJob(now = Date.now()) { lastUsbJobAt = now; }
+
 export function refreshQueues() {
-    if (refreshing || Date.now() - lastQueueRefresh < 60_000) return;
-    lastQueueRefresh = Date.now();
+    const now = Date.now();
+    if (refreshing || (lastQueueRefresh && now - lastQueueRefresh < queueRefreshInterval(now, startedAt, lastUsbJobAt))) return;
+    lastQueueRefresh = now;
     refreshing = true;
-    Promise.resolve().then(() => listQueues()).then(list => { queues = list; })
-        .catch(err => logger.warn('queue: listing failed', { err: err.message }))
+    Promise.resolve().then(() => listQueues()).then(list => { queues = list; listingFailed = false; })
+        .catch(err => { if (!listingFailed) logger.warn('queue: listing failed', { err: err.message }); listingFailed = true; })
         .finally(() => { refreshing = false; });
 }
 
@@ -199,6 +210,7 @@ export async function reportResult(jobId, status, error = null) {
             logger.warn('backend: result report failed', { job_id: jobId, status: res.status, body: text });
         } else {
             logger.info('backend: result reported', { job_id: jobId, status });
+            return true;
         }
     } catch (err) {
         logger.warn('backend: result report transport error', { job_id: jobId, status, err: err.message });

@@ -7,6 +7,8 @@
 
 import { sendToPrinter } from './printer.js';
 import { sendToQueue } from './queue-printer.js';
+import { reportResult } from './backend.js';
+import logger from './logger.js';
 
 const queueTails = new Map();
 async function withQueue(queue, fn) {
@@ -15,8 +17,6 @@ async function withQueue(queue, fn) {
     queueTails.set(queue, task);
     try { return await task; } finally { if (queueTails.get(queue) === task) queueTails.delete(queue); }
 }
-import { reportResult }  from './backend.js';
-import logger from './logger.js';
 
 /**
  * @param {object} job - The PrintJobReady event data from Reverb
@@ -25,8 +25,14 @@ import logger from './logger.js';
  *        reporting cannot cause a duplicate print after restart.
  * @returns {Promise<boolean>}
  */
-export async function processJob(job, { onPrinted, onHandover, onDefinite } = {}) {
+export async function processJob(job, { onPrinted, onHandover, onDefinite, onFailure, onFailureReported } = {}) {
     const { job_id, printer_id, driver, connection, payload_b64 } = job;
+
+    async function fail(reason) {
+        if (driver === 'agent_queue') onFailure?.(reason);
+        const delivered = await reportResult(job_id, 'fail', reason);
+        if (driver === 'agent_queue' && delivered) onFailureReported?.();
+    }
 
     logger.info('worker: processing job', { job_id, printer_id, driver });
 
@@ -55,7 +61,7 @@ export async function processJob(job, { onPrinted, onHandover, onDefinite } = {}
         }
     } catch (err) {
         logger.error('worker: invalid base64 payload', { job_id, err: err.message });
-        await reportResult(job_id, 'fail', 'Invalid base64 payload');
+        await fail('Invalid base64 payload');
         return false;
     }
 
@@ -72,7 +78,7 @@ export async function processJob(job, { onPrinted, onHandover, onDefinite } = {}
         return true;
     } catch (err) {
         logger.error('worker: print failed', { job_id, host: connection?.host, port: connection?.port, err: err.message });
-        await reportResult(job_id, 'fail', err.message);
+        await fail(err.message);
         return false;
     }
 }

@@ -13,10 +13,10 @@ export function childEnv(env = process.env) {
     return { ...Object.fromEntries(kept), LC_ALL: 'C' };
 }
 
-function run(command, args, input, timeout = LIST_TIMEOUT) {
+function run(command, args, input, timeout = LIST_TIMEOUT, extraEnv = {}) {
     return new Promise((resolve, reject) => {
         let child;
-        try { child = spawn(command, args, { shell: false, windowsHide: true, env: childEnv() }); }
+        try { child = spawn(command, args, { shell: false, windowsHide: true, env: { ...childEnv(), ...extraEnv } }); }
         catch (err) { reject(err); return; }
         let stdout = '';
         let stderr = '';
@@ -85,14 +85,16 @@ export async function sendToQueue(queue, bytes, { onHandover = () => {}, onDefin
     onHandover();
     try {
         if (process.platform === 'win32') {
-            await run('powershell.exe', psArgs('-Mode', 'print', '-Queue', queue), bytes.toString('base64'), PRINT_TIMEOUT);
+            await run('powershell.exe', psArgs('-Mode', 'print'), bytes.toString('base64'), PRINT_TIMEOUT, { ASPOS_QUEUE_NAME: queue });
         } else {
             await run('lp', ['-d', queue, '-o', 'raw'], bytes, PRINT_TIMEOUT);
         }
     } catch (err) {
         const reasons = { 3: 'queue_missing', 4: 'queue_offline', 6: 'queue_refused' };
         const reason = process.platform === 'win32' ? reasons[err.exitCode] : undefined;
-        if (reason || err.code === 'ENOENT') onDefinite();
-        throw new Error(reason || 'queue_refused');
+        // The print command itself never started: nothing can have been handed over.
+        const neverStarted = String(err.syscall ?? '').startsWith('spawn') || err.code === 'ENOENT';
+        if (reason || neverStarted) onDefinite();
+        throw new Error(reason || (neverStarted ? 'queue_refused' : 'queue_uncertain'));
     }
 }

@@ -2,7 +2,8 @@
  * sql.js-backed offline job buffer.
  *
  * Jobs are inserted when received from Reverb. Successful prints delete them.
- * Failed prints increment attempt_count and set next_retry_at.
+ * Network print failures increment attempt_count and set next_retry_at.
+ * Definite USB failures retain only a pending report until delivery.
  * After MAX_ATTEMPTS or 24 h the job is marked abandoned for upstream reporting.
  *
  * Durability: every write is flushed to disk synchronously (db.export →
@@ -46,6 +47,8 @@ export class JobBuffer {
                 abandoned       INTEGER NOT NULL DEFAULT 0
             );
         `);
+        const jobColumns = this._all('PRAGMA table_info(jobs)');
+        if (!jobColumns.some(column => column.name === 'failure_reason')) this.db.run('ALTER TABLE jobs ADD COLUMN failure_reason TEXT');
         const columns = this._all('PRAGMA table_info(uncertain_jobs)');
         if (!columns.some(column => column.name === 'marked_at')) {
             this.db.run('ALTER TABLE uncertain_jobs ADD COLUMN marked_at INTEGER NOT NULL DEFAULT 0');
@@ -97,6 +100,16 @@ export class JobBuffer {
         );
         this._persist();
         logger.debug('buffer: enqueued job', { job_id: job.job_id });
+    }
+
+    markFailure(jobId, reason) {
+        this.db.run('UPDATE jobs SET failure_reason = ? WHERE job_id = ?', [reason, jobId]);
+        this.db.run('DELETE FROM uncertain_jobs WHERE job_id = ?', [jobId]);
+        this._persist();
+    }
+
+    pendingFailure(jobId) {
+        return this._get('SELECT failure_reason FROM jobs WHERE job_id = ?', [jobId])?.failure_reason;
     }
 
     markUncertain(jobId) {

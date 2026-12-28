@@ -41,9 +41,9 @@ async function waitForFile(file, bytes) {
 
 realTest('real Windows queue proof (skipped unless ASPOS_REAL_QUEUE=1)', async () => {
     expect(process.platform).toBe('win32');
-    const ports = [process.env.ASPOS_QUEUE_PORT_1, process.env.ASPOS_QUEUE_PORT_2];
+    const ports = [process.env.ASPOS_QUEUE_PORT_1, process.env.ASPOS_QUEUE_PORT_2, process.env.ASPOS_QUEUE_PORT_3];
     expect(ports.every(Boolean)).toBe(true);
-    const names = ['ASPOS Till 1', 'طابعة الكاشير'];
+    const names = ['ASPOS Till 1', 'طابعة الكاشير', '-Till $1'];
     const policy = powershell('Get-ExecutionPolicy -List | ConvertTo-Json -Compress');
     try {
         const queues = await listQueues();
@@ -51,7 +51,9 @@ realTest('real Windows queue proof (skipped unless ASPOS_REAL_QUEUE=1)', async (
         const bytes = Buffer.alloc(220_000);
         for (let i = 0; i < bytes.length; i++) bytes[i] = i % 256;
         for (let i = 0; i < names.length; i++) {
+            const started = Date.now();
             await sendToQueue(names[i], bytes);
+            process.stdout.write(`queue ${i + 1}: handed over in ${Date.now() - started} ms\n`);
             await waitForFile(ports[i], bytes);
         }
         const jobCounts = "@(@(Get-PrintJob -PrinterName 'ASPOS Till 1').Count; @(Get-PrintJob -PrinterName 'طابعة الكاشير').Count) -join ','";

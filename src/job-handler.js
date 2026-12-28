@@ -10,7 +10,7 @@
 
 import logger from './logger.js';
 
-export function createJobHandler({ buffer, history, processJob, reportResult }) {
+export function createJobHandler({ buffer, history, processJob, reportResult, noteUsbJob = () => {} }) {
     let inFlight = 0;
     // job_ids being processed right now (live delivery, backend re-delivery or retry tick).
     const active = new Set();
@@ -41,10 +41,13 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
      */
     async function print(job) {
         let marked = false;
+        let definite = false;
         const ok = await processJob(job, {
             onPrinted: (j) => { markPrinted(j); marked = true; },
             onHandover: () => buffer.markUncertain(job.job_id),
-            onDefinite: () => buffer.clearUncertain(job.job_id),
+            onDefinite: () => { definite = true; },
+            onFailure: reason => { if (definite || !buffer.isUncertain(job.job_id)) buffer.markFailure(job.job_id, reason); },
+            onFailureReported: () => { if (buffer.pendingFailure(job.job_id)) buffer.remove(job.job_id); },
         });
         if (ok) {
             if (!marked) markPrinted(job);
@@ -53,7 +56,7 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
             recordHistory(job);
         } else if (job.driver === 'agent_queue' && buffer.isUncertain(job.job_id)) {
             buffer.remove(job.job_id);
-        } else {
+        } else if (job.driver !== 'agent_queue' || !buffer.pendingFailure(job.job_id)) {
             buffer.recordFailure(job.job_id);
         }
         return ok;
@@ -69,12 +72,18 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
      */
     function handle(job, { force = false } = {}) {
         return track(async () => {
+            if (job.driver === 'agent_queue') noteUsbJob();
             if (active.has(job.job_id)) {
                 logger.info('worker: job already in progress — ignoring duplicate delivery', { job_id: job.job_id });
                 return;
             }
             active.add(job.job_id);
             try {
+                if (!force && job.driver === 'agent_queue' && buffer.pendingFailure(job.job_id)) {
+                    if (await reportResult(job.job_id, 'fail', buffer.pendingFailure(job.job_id))) buffer.remove(job.job_id);
+                    return;
+                }
+                if (force && job.driver === 'agent_queue' && buffer.pendingFailure(job.job_id)) buffer.remove(job.job_id);
                 if (!force && history.wasPrinted(job.job_id)) {
                     logger.info('worker: job already printed — re-reporting ok, not printing again', { job_id: job.job_id });
                     buffer.remove(job.job_id);
@@ -83,7 +92,7 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
                 }
                 if (!force && job.driver === 'agent_queue' && buffer.isUncertain(job.job_id)) {
                     buffer.remove(job.job_id);
-                    await reportResult(job.job_id, 'fail', 'queue_refused');
+                    await reportResult(job.job_id, 'fail', 'queue_uncertain');
                     return;
                 }
                 buffer.enqueue(job);
@@ -99,6 +108,12 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
             if (active.has(job.job_id)) continue;
             active.add(job.job_id);
             try {
+                if (job.driver === 'agent_queue' && buffer.pendingFailure(job.job_id)) {
+                    if (await reportResult(job.job_id, 'fail', buffer.pendingFailure(job.job_id))) buffer.remove(job.job_id);
+                    // Back-off and expiry also apply to a report: a refused one must not hold up self-update for ever.
+                    else buffer.recordFailure(job.job_id);
+                    continue;
+                }
                 if (history.wasPrinted(job.job_id)) {
                     // Printed earlier but the row survived (crash between print and delete).
                     buffer.remove(job.job_id);
@@ -107,7 +122,7 @@ export function createJobHandler({ buffer, history, processJob, reportResult }) 
                 }
                 if (job.driver === 'agent_queue' && buffer.isUncertain(job.job_id)) {
                     buffer.remove(job.job_id);
-                    await reportResult(job.job_id, 'fail', 'queue_refused');
+                    await reportResult(job.job_id, 'fail', 'queue_uncertain');
                     continue;
                 }
                 logger.info('retry: attempting buffered job', { job_id: job.job_id });

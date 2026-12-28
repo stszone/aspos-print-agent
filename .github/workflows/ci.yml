@@ -106,8 +106,12 @@ jobs:
           $port2 = Join-Path $env:RUNNER_TEMP 'aspos-till-2.prn'
           Add-PrinterPort -Name $port1
           Add-PrinterPort -Name $port2
+          $port3 = Join-Path $env:RUNNER_TEMP 'aspos-till-3.prn'
+          Add-PrinterPort -Name $port3
           Add-Printer -Name 'ASPOS Till 1' -DriverName 'Generic / Text Only' -PortName $port1
           Add-Printer -Name 'طابعة الكاشير' -DriverName 'Generic / Text Only' -PortName $port2
+          Add-Printer -Name '-Till $1' -DriverName 'Generic / Text Only' -PortName $port3
+          "ASPOS_QUEUE_PORT_3=$port3" >> $env:GITHUB_ENV
           "ASPOS_QUEUE_PORT_1=$port1" >> $env:GITHUB_ENV
           "ASPOS_QUEUE_PORT_2=$port2" >> $env:GITHUB_ENV
       - name: Run real queue proof and existing Windows tests

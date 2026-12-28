@@ -6,7 +6,7 @@ const script = fileURLToPath(new URL('../src/queue-printer.ps1', import.meta.url
 const windowsTest = process.platform === 'win32' ? test : test.skip;
 
 function runScript(mode, offline, queue = 'receipt', status = 'Normal', state = 0) {
-    const command = `function Get-CimInstance { [pscustomobject]@{ Name='receipt'; WorkOffline=$${offline}; Default=$true; PrinterState=${state} } }; function Get-Printer { [pscustomobject]@{ Name='receipt'; PrinterStatus='${status}' } }; & '${script}' -Mode '${mode}' -Queue '${queue}'; exit $LASTEXITCODE`;
+    const command = `function Get-CimInstance { [pscustomobject]@{ Name='receipt'; WorkOffline=$${offline}; Default=$true; PrinterState=${state} } }; function Get-Printer { [pscustomobject]@{ Name='receipt'; PrinterStatus='${status}' } }; $env:ASPOS_QUEUE_NAME = '${queue}'; & '${script}' -Mode '${mode}'; exit $LASTEXITCODE`;
     return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], { encoding: 'utf8', input: 'eA==', env: childEnv() });
 }
 

@@ -27,7 +27,7 @@ import { PrintHistory }    from './history.js';
 import { AgentConnection } from './connection.js';
 import { startHealthServer } from './health.js';
 import { processJob }      from './worker.js';
-import { reportResult, reportHeartbeat, refreshQueues, setRevokedHandler, isBackendReachable } from './backend.js';
+import { reportResult, reportHeartbeat, refreshQueues, noteUsbJob, setRevokedHandler, isBackendReachable } from './backend.js';
 import { createJobHandler } from './job-handler.js';
 import { startAutoUpdate, startHealthConfirmation } from './updater.js';
 import { version } from './version.js';
@@ -35,7 +35,7 @@ import { version } from './version.js';
 const buffer  = await JobBuffer.create();
 const history = await PrintHistory.create();
 
-const jobs = createJobHandler({ buffer, history, processJob, reportResult });
+const jobs = createJobHandler({ buffer, history, processJob, reportResult, noteUsbJob });
 
 const handleJob = (job) => jobs.handle(job);
 

@@ -1,4 +1,5 @@
-param([Parameter(Mandatory=$true)][string]$Mode, [string]$Queue)
+param([Parameter(Mandatory=$true)][string]$Mode)
+$Queue = $env:ASPOS_QUEUE_NAME
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 

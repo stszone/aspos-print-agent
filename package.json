@@ -6,8 +6,8 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --experimental-vm-modules node_modules/.bin/jest --detectOpenHandles",
-    "test:ci": "node --experimental-vm-modules node_modules/.bin/jest --forceExit",
+    "test": "node --experimental-vm-modules node_modules/.bin/jest --detectOpenHandles && node --test test/usb-corrections.node.js",
+    "test:ci": "node --experimental-vm-modules node_modules/.bin/jest --forceExit && node --test test/usb-corrections.node.js",
     "test:watch": "node --experimental-vm-modules node_modules/.bin/jest --watch",
     "lint": "eslint src test"
   },
