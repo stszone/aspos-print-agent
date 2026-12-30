@@ -49,7 +49,15 @@ try {
     $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
     if (-not [RawSpool]::OpenPrinter($Queue, [ref]$handle, [IntPtr]::Zero)) { $winError = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); throw "OpenPrinter failed (Win32 error $winError)" }
     $doc = [RawSpool+DOCINFO]::new(); $doc.pDocName = 'ASPOS'; $doc.pDataType = 'RAW'
-    if ([RawSpool]::StartDocPrinter($handle, 1, $doc) -eq 0) { $winError = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); throw "StartDocPrinter failed (Win32 error $winError)" }
+    $job = [RawSpool]::StartDocPrinter($handle, 1, $doc)
+    $winError = if ($job -eq 0) { [Runtime.InteropServices.Marshal]::GetLastWin32Error() } else { 0 }
+    if ($winError -eq 1804) {
+        # A version 4 (XPS) printer driver refuses RAW and takes the same bytes as XPS_PASS.
+        $doc.pDataType = 'XPS_PASS'
+        $job = [RawSpool]::StartDocPrinter($handle, 1, $doc)
+        $winError = if ($job -eq 0) { [Runtime.InteropServices.Marshal]::GetLastWin32Error() } else { 0 }
+    }
+    if ($job -eq 0) { throw "StartDocPrinter failed (Win32 error $winError)" }
     $started = $true
     if (-not [RawSpool]::StartPagePrinter($handle)) { throw 'StartPagePrinter failed' }
     $offset = 0
