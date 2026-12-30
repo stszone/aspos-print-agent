@@ -74,6 +74,7 @@ jobs:
           grep -qE '^SHA256=[0-9a-f]{64}$' "$OUT/result.txt"
           tar -tzf "$OUT"/aspos-agent-*.tar.gz > "$OUT/list.txt"
           grep -qE '^\./src/app\.js$' "$OUT/list.txt"
+          grep -qE '^\./install/windows/aspos-agent\.xml$' "$OUT/list.txt"
 
   # ---------------------------------------------------------------------------
   # Job 2: Deploy to AS POS APP SERVER

@@ -1,6 +1,6 @@
 {
   "name": "aspos-print-agent",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "ASPOS Print Agent — relays ESC/POS print jobs from ASPOS backend to local printers",
   "type": "module",
   "main": "src/index.js",

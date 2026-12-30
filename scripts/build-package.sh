@@ -25,6 +25,8 @@ mkdir -p "$OUT"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
+mkdir -p "$STAGE/install/windows"
+cp "$ROOT/install/windows/aspos-agent.xml" "$STAGE/install/windows/"
 cp -r "$ROOT/src" "$ROOT/package.json" "$ROOT/package-lock.json" "$STAGE/"
 ( cd "$STAGE" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >&2 )
 rm -rf "$STAGE/node_modules/.bin"   # symlinks; unused at runtime
@@ -33,7 +35,7 @@ if [ -n "$(find "$STAGE/node_modules" -name '*.node' -print -quit)" ]; then
   echo "ERROR: native addon found in production dependencies — package would not be platform-neutral" >&2
   exit 1
 fi
-[ -f "$STAGE/src/app.js" ] && [ -f "$STAGE/src/queue-printer.ps1" ] && [ -d "$STAGE/node_modules/sql.js" ] \
+[ -f "$STAGE/install/windows/aspos-agent.xml" ] && [ -f "$STAGE/src/app.js" ] && [ -f "$STAGE/src/queue-printer.ps1" ] && [ -d "$STAGE/node_modules/sql.js" ] \
   || { echo "ERROR: package staging incomplete" >&2; exit 1; }
 
 FILE="aspos-agent-${VERSION}.tar.gz"

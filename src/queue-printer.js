@@ -37,7 +37,7 @@ function run(command, args, input, timeout = LIST_TIMEOUT, extraEnv = {}) {
         child.on('close', code => {
             clearTimeout(timer);
             stdout += outDecoder.end(); stderr += errDecoder.end();
-            if (code !== 0) reject(Object.assign(new Error(stderr || `exit ${code}`), { exitCode: code }));
+            if (code !== 0) reject(Object.assign(new Error(stderr || `exit ${code}`), { exitCode: code, stderr: stderr.slice(0, 300) }));
             else resolve(stdout);
         });
         child.stdin.on('error', () => {});
@@ -95,6 +95,6 @@ export async function sendToQueue(queue, bytes, { onHandover = () => {}, onDefin
         // The print command itself never started: nothing can have been handed over.
         const neverStarted = String(err.syscall ?? '').startsWith('spawn') || err.code === 'ENOENT';
         if (reason || neverStarted) onDefinite();
-        throw new Error(reason || (neverStarted ? 'queue_refused' : 'queue_uncertain'));
+        throw Object.assign(new Error(reason || (neverStarted ? 'queue_refused' : 'queue_uncertain')), { stderr: err.stderr, exitCode: err.exitCode });
     }
 }

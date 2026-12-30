@@ -5,6 +5,8 @@ const reportResult = jest.fn();
 jest.unstable_mockModule('../src/queue-printer.js', () => ({ sendToQueue }));
 jest.unstable_mockModule('../src/printer.js', () => ({ sendToPrinter }));
 jest.unstable_mockModule('../src/backend.js', () => ({ reportResult }));
+const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+jest.unstable_mockModule('../src/logger.js', () => ({ default: logger }));
 const { processJob } = await import('../src/worker.js');
 const job = (id, queue = 'q') => ({ job_id: id, driver: 'agent_queue', connection_config: { queue }, payload_b64: 'eA==' });
 beforeEach(() => { sendToQueue.mockReset(); sendToPrinter.mockReset(); reportResult.mockReset(); });
@@ -29,4 +31,12 @@ test('serializes jobs per queue without blocking network printers or other queue
     release();
     await Promise.all([first, second]);
     expect(sendToQueue).toHaveBeenCalledTimes(3);
+});
+
+
+test('logs queue failure details while reporting the unchanged reason', async () => {
+    sendToQueue.mockRejectedValueOnce(Object.assign(new Error('queue_refused'), { stderr: 'Win32 error 5', exitCode: 6 }));
+    await processJob(job('failure', 'receipt'));
+    expect(logger.error).toHaveBeenCalledWith('worker: print failed', expect.objectContaining({ queue: 'receipt', err: 'queue_refused', stderr: 'Win32 error 5', exitCode: 6 }));
+    expect(reportResult).toHaveBeenCalledWith('failure', 'fail', 'queue_refused');
 });

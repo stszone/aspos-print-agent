@@ -47,9 +47,9 @@ $started = $false
 $handle = [IntPtr]::Zero
 try {
     $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
-    if (-not [RawSpool]::OpenPrinter($Queue, [ref]$handle, [IntPtr]::Zero)) { throw 'OpenPrinter failed' }
+    if (-not [RawSpool]::OpenPrinter($Queue, [ref]$handle, [IntPtr]::Zero)) { $winError = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); throw "OpenPrinter failed (Win32 error $winError)" }
     $doc = [RawSpool+DOCINFO]::new(); $doc.pDocName = 'ASPOS'; $doc.pDataType = 'RAW'
-    if ([RawSpool]::StartDocPrinter($handle, 1, $doc) -eq 0) { throw 'StartDocPrinter failed' }
+    if ([RawSpool]::StartDocPrinter($handle, 1, $doc) -eq 0) { $winError = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); throw "StartDocPrinter failed (Win32 error $winError)" }
     $started = $true
     if (-not [RawSpool]::StartPagePrinter($handle)) { throw 'StartPagePrinter failed' }
     $offset = 0
@@ -57,7 +57,8 @@ try {
         $part = [byte[]]::new($bytes.Length - $offset)
         [Array]::Copy($bytes, $offset, $part, 0, $part.Length)
         $written = 0
-        if (-not [RawSpool]::WritePrinter($handle, $part, $part.Length, [ref]$written) -or $written -le 0 -or $written -gt $part.Length) { throw 'WritePrinter failed' }
+        if (-not [RawSpool]::WritePrinter($handle, $part, $part.Length, [ref]$written)) { $winError = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); throw "WritePrinter failed (Win32 error $winError)" }
+        if ($written -le 0 -or $written -gt $part.Length) { throw 'WritePrinter failed (invalid byte count)' }
         $offset += $written
     }
     if (-not [RawSpool]::EndPagePrinter($handle)) { throw 'EndPagePrinter failed' }

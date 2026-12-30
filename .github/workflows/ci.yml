@@ -23,8 +23,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Fail the build on any moderate+ advisory in what ships to customers
-      # (the installer runs `npm ci --omit=dev`).
+      # Fail the build on any moderate+ advisory in what ships to customers.
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=moderate
 
@@ -68,7 +67,14 @@ jobs:
           echo "OK: all install scripts accept and persist TENANT_ID"
 
       # iwr|iex ignores #Requires -RunAsAdministrator; the function must
-      # assert elevation itself or users hit cryptic git Permission denied.
+      # assert elevation itself or users hit permission errors.
+      - name: Guard Windows package installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          ! grep -qiE 'git[[:space:]]|npm' install/windows/install.ps1
+          node scripts/check-windows-package-install.mjs
+
       - name: Guard Windows installer asserts elevation
         shell: bash
         run: |
@@ -123,3 +129,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $results = Get-Content windows-queue-results.json -Raw | ConvertFrom-Json
           if ($results.numPendingTests -ne 0 -or $results.numPassedTests -lt 4 -or $results.numTotalTestSuites -ne 2) { throw 'Windows queue proof or Windows-only tests were skipped or missing' }
+
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build release package
+        shell: bash
+        run: scripts/build-package.sh dist-test
+      - name: Verify package extraction and installation conversion
+        shell: powershell
+        run: ./test/windows-installer.ps1
