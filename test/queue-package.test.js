@@ -11,5 +11,7 @@ test('update package and clone installers include the spool script', () => {
     const script = fs.readFileSync('src/queue-printer.ps1', 'utf8');
     expect(script).toMatch(/while \(\$offset -lt \$bytes.Length\)/);
     expect(script).toMatch(/\$written -le 0/);
-    expect(script).toContain('[RawSpool]::AbortPrinter');
+    expect(script).toContain('$RawSpool::AbortPrinter');
+    // Add-Type needs a working C# compiler on the cashier's computer.
+    expect(script).not.toMatch(/^\s*Add-Type/m);
 });
