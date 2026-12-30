@@ -72,7 +72,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ! grep -qiE 'git[[:space:]]|npm' install/windows/install.ps1
+          if grep -nwiE 'git|npm' install/windows/install.ps1 | grep -vF "'.git'"; then echo "ERROR: the Windows installer must not need git or npm"; exit 1; fi
+          # Windows PowerShell 5.1 reads a file without a BOM as ANSI: one long dash broke the parsing.
+          if LC_ALL=C grep -n '[^ -~[:space:]]' install/windows/install.ps1 src/queue-printer.ps1; then echo "ERROR: Windows scripts must be plain ASCII"; exit 1; fi
           node scripts/check-windows-package-install.mjs
 
       - name: Guard Windows installer asserts elevation

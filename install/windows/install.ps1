@@ -1,4 +1,4 @@
-# ASPOS Print Agent — Windows PowerShell installer
+# ASPOS Print Agent - Windows PowerShell installer
 # Run in an elevated (Administrator) PowerShell prompt.
 #
 # Usage:
@@ -118,7 +118,7 @@ function Install-AsposAgent {
     function Write-Log { param([string]$Msg) Write-Host "[aspos-install] $Msg" }
 
     # `#Requires -RunAsAdministrator` is ignored when this file is loaded via
-    # `iwr … | iex` (it only applies to script-file invocation). Check in-process
+    # `iwr ... | iex` (it only applies to script-file invocation). Check in-process
     # so non-elevated shells fail with clear steps instead of a cryptic
     # permission errors under Program Files.
     function Test-IsAdministrator {
@@ -134,7 +134,7 @@ The agent installs under '$InstallDir', which requires elevated rights.
 
 How to fix:
   1. Close this PowerShell window.
-  2. Start menu → type Windows PowerShell → right-click → Run as administrator.
+  2. Start menu -> type Windows PowerShell -> right-click -> Run as administrator.
   3. Paste the install command from the ASPOS dashboard again (copy a fresh
      command if you need a new token).
 "@
@@ -160,7 +160,7 @@ How to fix:
         }
     }
 
-    # ── Helpers ───────────────────────────────────────────────────────────────
+    # -- Helpers ---------------------------------------------------------------
 
     function Get-NodeDistEntry {
         $idx = Invoke-RestMethod -Uri "https://nodejs.org/dist/index.json" -UseBasicParsing -TimeoutSec 30
@@ -180,7 +180,7 @@ How to fix:
         $actualHash = (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash
         if ($actualHash.ToLower() -ne $expectedHash.ToLower()) {
             Remove-Item $FilePath -Force
-            throw "[aspos-install] ERROR: SHA256 mismatch for ${Filename} — expected ${expectedHash}, got ${actualHash}."
+            throw "[aspos-install] ERROR: SHA256 mismatch for ${Filename} - expected ${expectedHash}, got ${actualHash}."
         }
     }
 
@@ -238,10 +238,10 @@ How to fix:
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-    # ── 1. Node.js ────────────────────────────────────────────────────────────
+    # -- 1. Node.js ------------------------------------------------------------
     $NodeBin = $null
 
-    # 1a. Probe $NodeDir first — present when this script ran previously (ZIP install)
+    # 1a. Probe $NodeDir first - present when this script ran previously (ZIP install)
     if (Test-Path "$NodeDir\node.exe") {
         try {
             # CRITICAL: dot in split('.') must be quoted; unquoted dot causes SyntaxError in node -e. Regressed in PR #6, #8, #9.
@@ -250,7 +250,7 @@ How to fix:
         } catch { Write-Warning "[aspos-install] Node detection failed for ${NodeDir}: $($_.Exception.Message)" }
     }
 
-    # 1b. Check PATH node — only accept system-wide installs under Program Files;
+    # 1b. Check PATH node - only accept system-wide installs under Program Files;
     #     user-scoped runtimes (nvm, fnm, WinGet user-scope shims) are ignored
     #     because they can change version or disappear outside our control.
     if (-not $NodeBin) {
@@ -261,7 +261,7 @@ How to fix:
             $inProgramFiles = $pathNode.StartsWith($pf64, [System.StringComparison]::OrdinalIgnoreCase) -or
                               $pathNode.StartsWith($pf32, [System.StringComparison]::OrdinalIgnoreCase)
             if (-not $inProgramFiles) {
-                Write-Log "Ignoring user-scoped Node.js at $pathNode (nvm/fnm/store shim) — will install a managed runtime."
+                Write-Log "Ignoring user-scoped Node.js at $pathNode (nvm/fnm/store shim) - will install a managed runtime."
                 $pathNode = $null
             }
         }
@@ -274,15 +274,15 @@ How to fix:
                 $NodeBin = $pathNode
                 Write-Log "Using existing Node.js $pathVer at $pathNode."
             } elseif ($pathVer -ge 0) {
-                Write-Log "Found Node.js $pathVer at $pathNode — older than required v${TargetNodeMajor}; installing alongside via ZIP."
+                Write-Log "Found Node.js $pathVer at $pathNode - older than required v${TargetNodeMajor}; installing alongside via ZIP."
                 $NodeBin = Install-NodeZip
             }
         }
     }
 
-    # 1c. No suitable Node found — fresh MSI install
+    # 1c. No suitable Node found - fresh MSI install
     if (-not $NodeBin) {
-        Write-Log "No Node.js found — installing Node.js ${TargetNodeMajor}.x via MSI."
+        Write-Log "No Node.js found - installing Node.js ${TargetNodeMajor}.x via MSI."
         $NodeBin = Install-NodeMsi
     }
 
@@ -325,7 +325,7 @@ How to fix:
     }
     New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
-    # ── 4. .env ───────────────────────────────────────────────────────────────
+    # -- 4. .env ---------------------------------------------------------------
     Write-Log "Writing .env..."
     # Write env file without displaying token in output
     $envContent = @"
@@ -337,15 +337,15 @@ REVERB_SCHEME=$ReverbScheme
 AGENT_ID=$AgentId
 TENANT_ID=$TenantId
 AGENT_TOKEN=$Token
+HEALTH_PORT=8585
 "@
     # Retain local settings that are not supplied by the installer.
     $extra = @()
     if (Test-Path -LiteralPath $EnvFile) {
-        $managedKeys = '^(BACKEND_URL|REVERB_APP_KEY|REVERB_HOST|REVERB_PORT|REVERB_SCHEME|AGENT_ID|TENANT_ID|AGENT_TOKEN)='
+        $managedKeys = '^\s*(export\s+)?(BACKEND_URL|REVERB_APP_KEY|REVERB_HOST|REVERB_PORT|REVERB_SCHEME|AGENT_ID|TENANT_ID|AGENT_TOKEN|HEALTH_PORT)\s*[=:]'
         $extra = @(Get-Content -LiteralPath $EnvFile | Where-Object { $_ -notmatch $managedKeys })
     }
-    if (-not ($extra -match '^HEALTH_PORT=')) { $extra += 'HEALTH_PORT=8585' }
-    if (-not ($extra -match '^LOG_LEVEL=')) { $extra += 'LOG_LEVEL=info' }
+    if (-not ($extra -match '^\s*(export\s+)?LOG_LEVEL\s*[=:]')) { $extra += 'LOG_LEVEL=info' }
     $envContent += "`r`n" + ($extra -join "`r`n")
     [System.IO.File]::WriteAllText($EnvFile, $envContent, [System.Text.Encoding]::UTF8)
     # Restrict file permissions to SYSTEM + Administrators only
@@ -358,7 +358,7 @@ AGENT_TOKEN=$Token
     $acl.AddAccessRule($rule2)
     Set-Acl $EnvFile $acl
 
-    # ── 5. WinSW service ─────────────────────────────────────────────────────
+    # -- 5. WinSW service -----------------------------------------------------
     # Download WinSW if not already present
     if (-not (Test-Path $WinswExe)) {
         Write-Log "Downloading WinSW service wrapper..."
@@ -368,7 +368,7 @@ AGENT_TOKEN=$Token
     $actualSha256 = (Get-FileHash -Path $WinswExe -Algorithm SHA256).Hash
     if ($actualSha256.ToUpper() -ne $WinswSha256.ToUpper()) {
         Remove-Item $WinswExe -Force
-        throw "[aspos-install] ERROR: WinSW SHA256 mismatch — expected $WinswSha256, got $actualSha256. Aborting."
+        throw "[aspos-install] ERROR: WinSW SHA256 mismatch - expected $WinswSha256, got $actualSha256. Aborting."
     }
 
     # Copy service descriptor XML and patch it with actual install paths
@@ -384,7 +384,7 @@ AGENT_TOKEN=$Token
     # Stop and uninstall existing service before re-installing (idempotent)
     if (Get-Service -Name "AsposAgent" -ErrorAction SilentlyContinue) {
         Write-Log "Removing existing service..."
-        & $WinswExe stop 2>$null  # ignore — service may already be stopped
+        & $WinswExe stop 2>$null  # ignore - service may already be stopped
         & $WinswExe uninstall
         if ($LASTEXITCODE -ne 0) { throw "[aspos-install] ERROR: WinSW uninstall failed (exit $LASTEXITCODE)." }
     }
@@ -395,7 +395,7 @@ AGENT_TOKEN=$Token
     & $WinswExe start
     if ($LASTEXITCODE -ne 0) { throw "[aspos-install] ERROR: WinSW start failed (exit $LASTEXITCODE)." }
 
-    # ── 6. Health check ───────────────────────────────────────────────────────
+    # -- 6. Health check -------------------------------------------------------
     Write-Log "Waiting for health check..."
     $retries       = 12
     $wait          = 5
@@ -412,7 +412,7 @@ AGENT_TOKEN=$Token
             }
         } catch {
             # Invoke-WebRequest throws on non-2xx responses in PowerShell 5.1.
-            # Check for 503 here — it means the agent is up but Reverb not yet connected.
+            # Check for 503 here - it means the agent is up but Reverb not yet connected.
             if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 503) {
                 Write-Log "Health check passed. Agent started (Reverb connection pending)."
                 Write-Log "Done. Manage with: AsposAgent.exe {start|stop|status}"
