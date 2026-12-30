@@ -25,7 +25,7 @@ The agent connects to the ASPOS backend via a persistent WebSocket (Laravel Reve
 
 Get your **Agent Token** and **Agent ID** from the ASPOS admin panel: **Store Setup → Print Agents → Install Instructions**.
 
-The one-liner install scripts handle everything: Node.js 24 LTS, cloning this repo, writing `.env`, and registering a system service.
+The one-liner install scripts handle Node.js 24 LTS, writing `.env`, and registering a system service. On Windows the installer downloads and verifies the published release package, including production dependencies.
 
 ### Raspberry Pi
 
@@ -183,8 +183,8 @@ Installed agents keep themselves current. About 2 minutes after start and then e
 - **Disable:** set `AUTO_UPDATE=false` in `.env` and restart the service. Change the interval with `UPDATE_CHECK_INTERVAL_HOURS`.
 - **Rollback (automatic):** after an update the new version is *unconfirmed* until it connects to ASPOS (or has stayed up 15 minutes while the backend is unreachable, e.g. the site's internet is down; if the backend answers but the websocket never connects, the agent restarts itself so the crash-loop rule applies). If it is started 3 times without being confirmed (crash loop), the next start returns to the previous version and records the bad version in `update-state.json` so it is not retried for 24 hours; a later release is. Wall-clock time (a PC switched off overnight) never triggers a rollback.
 - **Manual rollback / pin:** delete `current.json` (runs the originally installed code) and set `AUTO_UPDATE=false`.
-- **Files** (install dir, git-ignored): `versions/`, `current.json` (active version), `update-state.json`. Re-running the installer (`git pull`) still works; a pointer older than the checked-out code is ignored.
-- **What updates and what does not:** the service entry shim (`src/index.js`, `src/launcher.js`) always comes from the installed clone and only changes when the installer is re-run; everything else (`app.js`, updater, dependencies) updates automatically.
+- **Files** (install dir): `versions/`, `current.json` (active version), `update-state.json`. Re-running the Windows installer preserves these files and local data; a pointer older than the installed code is ignored.
+- **What updates and what does not:** the service entry shim (`src/index.js`, `src/launcher.js`) always comes from the installed base and only changes when the installer is re-run; everything else (`app.js`, updater, dependencies) updates automatically.
 - **Exit code 75** after an update is what makes systemd (`Restart=on-failure`), WinSW (`onfailure`) and launchd (`KeepAlive`) restart the service.
 
 ---

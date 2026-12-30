@@ -112,3 +112,14 @@ test('listing times out after 20 seconds', async () => {
     await assertion;
     expect(child.kill).toHaveBeenCalled();
 });
+
+test('Windows refusal retains bounded stderr and exit code without changing the reported reason', async () => {
+    windows();
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough(); child.kill = jest.fn();
+    spawn.mockReturnValue(child);
+    const result = sendToQueue('receipt', Buffer.from('x'));
+    child.stderr.write('Windows error 5: ' + 'x'.repeat(400));
+    child.emit('close', 6);
+    await expect(result).rejects.toMatchObject({ message: 'queue_refused', stderr: ('Windows error 5: ' + 'x'.repeat(400)).slice(0, 300), exitCode: 6 });
+});

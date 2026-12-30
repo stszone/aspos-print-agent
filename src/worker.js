@@ -77,7 +77,7 @@ export async function processJob(job, { onPrinted, onHandover, onDefinite, onFai
         await reportResult(job_id, 'ok');
         return true;
     } catch (err) {
-        logger.error('worker: print failed', { job_id, host: connection?.host, port: connection?.port, err: err.message });
+        logger.error('worker: print failed', { job_id, host: connection?.host, port: connection?.port, queue: job.connection_config?.queue, stderr: err.stderr, exitCode: err.exitCode, err: err.message });
         await fail(err.message);
         return false;
     }
