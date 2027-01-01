@@ -10,9 +10,9 @@
  * writeFileSync) so no jobs are lost if the process crashes between operations.
  */
 
-import fs from 'node:fs';
 import logger from './logger.js';
 import { getSqlJs } from './sqljs.js';
+import { openStore, writeStore } from './store-file.js';
 
 const MAX_ATTEMPTS = 30;
 const TTL_MS = 24 * 60 * 60 * 1000; // 24 h
@@ -26,11 +26,8 @@ export class JobBuffer {
     }
 
     static async create(dbPath = './agent-buffer.db') {
-        const SQL    = await getSqlJs();
-        const stored = fs.existsSync(dbPath) ? fs.readFileSync(dbPath) : null;
-        const db     = new SQL.Database(stored);
-        const buf    = new JobBuffer(db, dbPath);
-        buf._migrate();
+        const SQL = await getSqlJs();
+        const buf = openStore(SQL, dbPath, JobBuffer);
         buf._persist();
         return buf;
     }
@@ -68,7 +65,7 @@ export class JobBuffer {
 
     _persist() {
         try {
-            fs.writeFileSync(this._dbPath, this.db.export());
+            writeStore(this._dbPath, this.db.export());
         } catch (err) {
             logger.error('buffer: failed to persist', { err: err.message });
             throw err;
